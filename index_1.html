@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fiches clients</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1c1b16">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #fff; font-family: system-ui, Roboto, sans-serif; color: #1c1b16; }
+  #appli { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #attente { position: fixed; inset: 0; background: #fff; display: flex; align-items: center; justify-content: center; }
+  #attente img { width: 160px; height: 160px; }
+  #aide { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; white-space: nowrap;
+          background: #1c1b16; color: #fff; border-radius: 28px; padding: 8px 8px 8px 18px; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  #aide button { border: 0; border-radius: 22px; min-height: 40px; padding: 0 16px; background: #f2cf2e; color: #1c1b16; font: 600 14px system-ui, Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<iframe id="appli" title="Fiches clients" allow="geolocation *; clipboard-write *; clipboard-read *; fullscreen *"></iframe>
+<div id="attente"><img src="icone-512.png" alt="Ekibe"></div>
+<div id="aide" hidden><span>Écran vide ?</span><button id="connexion" type="button">Se connecter</button></div>
+<script>
+  // Adresse de l'appli Apps Script (seule ligne à changer si le lien change)
+  var APPLI = "https://script.google.com/a/macros/patismatique.fr/s/AKfycbwMpj0zi24RzI14SwVqLp4-lbY249j910dAW5Vrr0eUvanRsmZ3J73safAqATI-Mv8hig/exec";
+
+  var cadre = document.getElementById("appli");
+  var attente = document.getElementById("attente");
+  var aide = document.getElementById("aide");
+  var connexionOuverte = false, minuteur, secours;
+
+  function charger() {
+    clearTimeout(minuteur); clearTimeout(secours);
+    aide.hidden = true;
+    attente.hidden = false;
+    cadre.src = APPLI;
+    secours = setTimeout(affichee, 12000);
+  }
+
+  // La page ne peut pas voir si Google a refusé la connexion :
+  // le bouton d'aide est donc proposé 10 secondes à chaque ouverture.
+  function affichee() {
+    clearTimeout(minuteur); clearTimeout(secours);
+    attente.hidden = true;
+    aide.hidden = false;
+    minuteur = setTimeout(function () { aide.hidden = true; }, 10000);
+  }
+
+  cadre.addEventListener("load", function () { if (cadre.src) affichee(); });
+
+  document.getElementById("connexion").addEventListener("click", function () {
+    connexionOuverte = true;
+    window.open(APPLI, "_blank", "noopener");
+  });
+
+  // Au retour de la page de connexion, l'appli se recharge toute seule
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && connexionOuverte) { connexionOuverte = false; charger(); }
+  });
+
+  charger();
+</script>
+</body>
+</html>
