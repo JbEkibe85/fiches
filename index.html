@@ -36,16 +36,81 @@
     clearTimeout(minuteur);
     aide.hidden = true;
     attente.hidden = false;
+    appli = null;
     cadre.src = APPLI;
     // Pas de signal de l'appli au bout de 10 s : l'écran est sans doute vide (pas connecté à Google)
     minuteur = setTimeout(function () { attente.hidden = true; aide.hidden = false; }, 10000);
   }
 
-  // Messages de l'appli. Seuls les cadres Google sont écoutés.
+  /* ---------- Notifications ---------- */
+  // Valeurs publiques du projet Firebase (prévues pour être visibles). La clé privée n'est jamais ici.
+  var FIREBASE = { apiKey: "AIzaSyB1olebV__ZgYszfiTx7xeUReoo32o33EQ", authDomain: "fiches-client-ekibe.firebaseapp.com", projectId: "fiches-client-ekibe",
+    storageBucket: "fiches-client-ekibe.firebasestorage.app", messagingSenderId: "376854007428", appId: "1:376854007428:web:cd798d8339404e8a863cd1" };
+  var CLE_WEB_PUSH = "BJrpLWON5p2LCSpOZQ-vh_Ju3ZvrQeTv5FFIolQqiaWZ1VoKd6IgqR_Fgg9W1AYDWaUmSWMRMbiks927d7H8hy0";
+  var SDK = "https://www.gstatic.com/firebasejs/13.5.1/";
+  var possible = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  var appli = null, messagerie = null, telephone = "";
+
+  function lire(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+  function ecrire(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
+  function dire(m) { if (appli) appli.fenetre.postMessage(m, appli.origine); }
+  if (possible) navigator.serviceWorker.register("sw.js").catch(function () { possible = false; });
+
+  // Enregistre ce téléphone auprès de Google et rend son identifiant
+  async function enregistrer(neuf) {
+    var mods = await Promise.all([import(SDK + "firebase-app.js"), import(SDK + "firebase-messaging.js")]), M = mods[1];
+    if (!messagerie) messagerie = M.getMessaging(mods[0].initializeApp(FIREBASE));
+    var sw = await navigator.serviceWorker.ready;
+    if (neuf) { try { await M.unregister(messagerie); } catch (e) {} }
+    return await new Promise(function (ok, ko) {
+      var trop = setTimeout(function () { ko(new Error("trop long")); }, 25000);
+      M.onRegistered(messagerie, function (id) { clearTimeout(trop); ok(id); });
+      M.register(messagerie, { vapidKey: CLE_WEB_PUSH, serviceWorkerRegistration: sw }).catch(function (e) { clearTimeout(trop); ko(e); });
+    });
+  }
+  function etatNotif() {
+    return { fiches: "notif-etat", possible: possible, permission: possible ? Notification.permission : "denied", voulu: lire("notif") === "1", telephone: telephone || lire("telephone") };
+  }
+  async function activer(silencieux) {
+    if (!possible) { dire({ fiches: "notif-ko", raison: "impossible" }); return; }
+    try {
+      var p = Notification.permission;
+      if (p !== "granted" && !silencieux) p = await Notification.requestPermission();
+      if (p !== "granted") { dire({ fiches: "notif-ko", raison: p === "denied" ? "bloque" : "refus", silencieux: !!silencieux }); return; }
+      telephone = await enregistrer(true);
+      ecrire("notif", "1"); ecrire("telephone", telephone);
+      dire({ fiches: "notif-ok", telephone: telephone, silencieux: !!silencieux });
+    } catch (e) { dire({ fiches: "notif-ko", raison: "erreur", detail: String((e && e.message) || e).slice(0, 200), silencieux: !!silencieux }); }
+  }
+  async function effacer(groupe) {
+    if (!possible) return;
+    var l = await (await navigator.serviceWorker.ready).getNotifications({ tag: groupe });
+    l.forEach(function (n) { n.close(); });
+  }
+
+  /* ---------- Ouvrir directement un écran (notification touchée ou appui long sur l'icône) ---------- */
+  var cible = new URLSearchParams(location.search).get("ouvrir") || "";
+  if (cible) history.replaceState(null, "", "./");
+  function ouvrirCible() { if (cible && appli) { dire({ fiches: "ouvrir", ouvrir: cible }); cible = ""; } }
+  if (possible) navigator.serviceWorker.addEventListener("message", function (e) {
+    if (!e.data) return;
+    if (e.data.fiches === "ouvrir" && e.data.ouvrir) { cible = e.data.ouvrir; ouvrirCible(); }
+    if (e.data.fiches === "nouveau") dire({ fiches: "nouveau", ouvrir: e.data.ouvrir, groupe: e.data.groupe });
+  });
+
+  // Messages de l'appli. Seul le cadre Google affiché dans cette page est écouté.
   window.addEventListener("message", function (e) {
-    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data) return;
-    if (e.data.fiches === "pret") { clearTimeout(minuteur); attente.hidden = true; aide.hidden = true; }   // l'appli est affichée
-    if (e.data.fiches === "recharger") charger();                                                          // nouvelle version en ligne
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.source || e.source === window || e.source.top !== window) return;
+    var m = e.data.fiches;
+    if (m === "pret") {   // l'appli est affichée
+      clearTimeout(minuteur); attente.hidden = true; aide.hidden = true;
+      appli = { fenetre: e.source, origine: e.origin };
+      dire(etatNotif()); ouvrirCible();
+    }
+    if (m === "recharger") charger();   // nouvelle version en ligne
+    if (m === "notif-activer") activer(!!e.data.silencieux);
+    if (m === "notif-couper") ecrire("notif", "");
+    if (m === "effacer" && e.data.groupe) effacer(String(e.data.groupe)).catch(function () {});
   });
 
   document.getElementById("connexion").addEventListener("click", function () {
