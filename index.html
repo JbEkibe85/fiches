@@ -13,33 +13,26 @@
   #appli { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
   #attente { position: fixed; inset: 0; background: #fff; display: flex; align-items: center; justify-content: center; }
   #attente img { width: 160px; height: 160px; }
-  #aide { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; white-space: nowrap;
-          background: #1c1b16; color: #fff; border-radius: 28px; padding: 8px 8px 8px 18px; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-  #aide button { border: 0; border-radius: 22px; min-height: 40px; padding: 0 16px; background: #f2cf2e; color: #1c1b16; font: 600 14px system-ui, Roboto, sans-serif; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <iframe id="appli" title="Fiches clients" allow="geolocation *; clipboard-write *; clipboard-read *; fullscreen *"></iframe>
 <div id="attente"><img src="icone-512.png" alt="Ekibe"></div>
-<div id="aide" hidden><span>Écran vide ?</span><button id="connexion" type="button">Se connecter</button></div>
 <script>
   // Adresse de l'appli Apps Script (seule ligne à changer si le lien change)
   var APPLI = "https://script.google.com/a/macros/patismatique.fr/s/AKfycbwMpj0zi24RzI14SwVqLp4-lbY249j910dAW5Vrr0eUvanRsmZ3J73safAqATI-Mv8hig/exec";
 
   var cadre = document.getElementById("appli");
   var attente = document.getElementById("attente");
-  var aide = document.getElementById("aide");
-  var connexionOuverte = false, minuteur;
+  var minuteur;
 
   function charger() {
     clearTimeout(minuteur);
-    aide.hidden = true;
     attente.hidden = false;
     appli = null;
     cadre.src = APPLI;
-    // Pas de signal de l'appli au bout de 10 s : l'écran est sans doute vide (pas connecté à Google)
-    minuteur = setTimeout(function () { attente.hidden = true; aide.hidden = false; }, 10000);
+    minuteur = setTimeout(function () { attente.hidden = true; }, 10000);   // sans signal de l'appli au bout de 10 s : on retire quand même le logo
   }
 
   /* ---------- Notifications ---------- */
@@ -53,7 +46,17 @@
 
   function lire(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
   function ecrire(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
-  function dire(m) { if (appli) appli.fenetre.postMessage(m, appli.origine); }
+  // Google affiche l'appli dans plusieurs cadres emboîtés : on ne répond qu'à ceux de cette page, et seulement à l'adresse de l'appli
+  function cadres() {
+    var l = [];
+    (function suivre(f, niveau) { if (!f || niveau > 6) return; l.push(f); for (var i = 0; i < f.length; i++) suivre(f[i], niveau + 1); })(cadre.contentWindow, 0);
+    return l;
+  }
+  function dire(m) {
+    if (!appli) return;
+    var l = cadres(), cibles = l.indexOf(appli.fenetre) !== -1 ? [appli.fenetre] : l;
+    cibles.forEach(function (f) { try { f.postMessage(m, appli.origine); } catch (e) {} });
+  }
   if (possible) navigator.serviceWorker.register("sw.js").catch(function () { possible = false; });
 
   // Enregistre ce téléphone auprès de Google et rend son identifiant
@@ -98,12 +101,12 @@
     if (e.data.fiches === "nouveau") dire({ fiches: "nouveau", ouvrir: e.data.ouvrir, groupe: e.data.groupe });
   });
 
-  // Messages de l'appli. Seul le cadre Google affiché dans cette page est écouté.
+  // Messages de l'appli. Seuls les cadres Google sont écoutés.
   window.addEventListener("message", function (e) {
-    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.source || e.source === window || e.source.top !== window) return;
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data) return;
     var m = e.data.fiches;
     if (m === "pret") {   // l'appli est affichée
-      clearTimeout(minuteur); attente.hidden = true; aide.hidden = true;
+      clearTimeout(minuteur); attente.hidden = true;
       appli = { fenetre: e.source, origine: e.origin };
       dire(etatNotif()); ouvrirCible();
     }
@@ -111,16 +114,6 @@
     if (m === "notif-activer") activer(!!e.data.silencieux);
     if (m === "notif-couper") ecrire("notif", "");
     if (m === "effacer" && e.data.groupe) effacer(String(e.data.groupe)).catch(function () {});
-  });
-
-  document.getElementById("connexion").addEventListener("click", function () {
-    connexionOuverte = true;
-    window.open(APPLI, "_blank", "noopener");
-  });
-
-  // Au retour de la page de connexion, l'appli se recharge toute seule
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && connexionOuverte) { connexionOuverte = false; charger(); }
   });
 
   charger();
