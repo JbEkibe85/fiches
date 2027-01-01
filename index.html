@@ -56,6 +56,12 @@
     window.open(APPLI, "_blank", "noopener");
   });
 
+  // L'appli signale qu'une nouvelle version est en ligne : on la recharge. Seuls les cadres Google de l'appli sont écoutés.
+  window.addEventListener("message", function (e) {
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin)) return;
+    if (e.data && e.data.fiches === "recharger") charger();
+  });
+
   // Au retour de la page de connexion, l'appli se recharge toute seule
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && connexionOuverte) { connexionOuverte = false; charger(); }
