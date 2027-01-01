@@ -30,36 +30,27 @@
   var cadre = document.getElementById("appli");
   var attente = document.getElementById("attente");
   var aide = document.getElementById("aide");
-  var connexionOuverte = false, minuteur, secours;
+  var connexionOuverte = false, minuteur;
 
   function charger() {
-    clearTimeout(minuteur); clearTimeout(secours);
+    clearTimeout(minuteur);
     aide.hidden = true;
     attente.hidden = false;
     cadre.src = APPLI;
-    secours = setTimeout(affichee, 12000);
+    // Pas de signal de l'appli au bout de 10 s : l'écran est sans doute vide (pas connecté à Google)
+    minuteur = setTimeout(function () { attente.hidden = true; aide.hidden = false; }, 10000);
   }
 
-  // La page ne peut pas voir si Google a refusé la connexion :
-  // le bouton d'aide est donc proposé 10 secondes à chaque ouverture.
-  function affichee() {
-    clearTimeout(minuteur); clearTimeout(secours);
-    attente.hidden = true;
-    aide.hidden = false;
-    minuteur = setTimeout(function () { aide.hidden = true; }, 10000);
-  }
-
-  cadre.addEventListener("load", function () { if (cadre.src) affichee(); });
+  // Messages de l'appli. Seuls les cadres Google sont écoutés.
+  window.addEventListener("message", function (e) {
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data) return;
+    if (e.data.fiches === "pret") { clearTimeout(minuteur); attente.hidden = true; aide.hidden = true; }   // l'appli est affichée
+    if (e.data.fiches === "recharger") charger();                                                          // nouvelle version en ligne
+  });
 
   document.getElementById("connexion").addEventListener("click", function () {
     connexionOuverte = true;
     window.open(APPLI, "_blank", "noopener");
-  });
-
-  // L'appli signale qu'une nouvelle version est en ligne : on la recharge. Seuls les cadres Google de l'appli sont écoutés.
-  window.addEventListener("message", function (e) {
-    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin)) return;
-    if (e.data && e.data.fiches === "recharger") charger();
   });
 
   // Au retour de la page de connexion, l'appli se recharge toute seule
