@@ -12,7 +12,7 @@ self.addEventListener("push", function (e) {
       if (deja.length) n = ((deja[0].data && deja[0].data.n) || 1) + 1;
     }
     await self.registration.showNotification(titre + (n > 1 ? " (" + n + ")" : ""), {
-      body: d.texte || "", tag: groupe, renotify: true, icon: "icone-192.png", badge: "icone-notif.png", lang: "fr",
+      body: d.texte || "", tag: groupe, renotify: true, icon: "logo-masque-192.png", badge: "icone-notif.png", lang: "fr",
       data: { ouvrir: d.ouvrir || "", n: n }
     });
     // appli ouverte : elle met ses pastilles à jour
