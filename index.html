@@ -13,11 +13,16 @@
   #appli { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
   #attente { position: fixed; inset: 0; background: #fff; display: flex; align-items: center; justify-content: center; }
   #attente img { width: 160px; height: 160px; }
+  #copie { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+  #sansReseau { position: fixed; inset: 0; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  #sansReseau h1 { font-size: 22px; margin: 12px 0 8px; } #sansReseau p { font-size: 16px; line-height: 1.45; max-width: 320px; margin: 0; }
+  #sansReseau button { margin-top: 22px; padding: 13px 24px; border: 0; border-radius: 12px; background: #FDCC02; color: #000; font: 700 16px system-ui, Roboto, sans-serif; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <iframe id="appli" title="Fiches clients" allow="geolocation *; clipboard-write *; clipboard-read *; fullscreen *"></iframe>
+<div id="sansReseau" hidden><div style="font-size:54px">📡</div><h1>Pas de réseau</h1><p id="srTexte"></p><button type="button" id="srBouton">Réessayer</button></div>
 <div id="attente"><img src="logo-512.png" alt="Fiches clients"></div>
 <script>
   // Adresse de l'appli Apps Script (seule ligne à changer si le lien change)
@@ -27,9 +32,9 @@
   var attente = document.getElementById("attente");
   var minuteur;
 
-  function charger() {
+  function charger(discret) {   // discret : derrière la copie hors réseau, sans le logo
     clearTimeout(minuteur);
-    attente.hidden = false;
+    attente.hidden = !!discret;
     appli = null;
     cadre.src = APPLI;
     minuteur = setTimeout(function () { attente.hidden = true; }, 10000);   // sans signal de l'appli au bout de 10 s : on retire quand même le logo
@@ -91,6 +96,105 @@
     l.forEach(function (n) { n.close(); });
   }
 
+  /* ---------- Hors réseau ----------
+     L'appli envoie ici sa page et ses fiches, gardées sur ce téléphone seulement. Sans réseau, elles se rouvrent en lecture seule dans un cadre fermé :
+     aucun accès à cette page ni à internet. Plus de 7 jours sans réseau : la copie est effacée. Accès bloqué ou autre compte : effacée aussi. */
+  var JOUR = 86400000, DUREE = 7 * JOUR, copie = null, sonde = null, file = Promise.resolve();
+  function enfiler(f) { file = file.then(f).catch(function () {}); return file; }   // une écriture après l'autre
+  function garder(nom, texte) { return caches.open("hors-fiches").then(function (c) { return c.put("./hors/" + nom, new Response(texte)); }); }
+  function relire(nom) { return caches.open("hors-fiches").then(function (c) { return c.match("./hors/" + nom); }).then(function (x) { return x ? x.text() : ""; }); }
+  function horsEffacer() {
+    ["hors_le", "hors_compte", "hors_page"].forEach(function (k) { ecrire(k, ""); });
+    return enfiler(function () { return caches.delete("hors-fiches"); });
+  }
+  function horsPerime() { var le = Number(lire("hors_le")), t = Date.now(); return !le || t - le > DUREE || t < le - JOUR; }   // horloge reculée de plus d'un jour : refusé aussi
+  function deLAppli(e) {   // le message vient bien d'un cadre posé dans cette page
+    if (!appli || e.source !== appli.fenetre) return false;
+    try { for (var f = e.source, i = 0; i < 8; i++) { if (f === window) return true; if (f === f.parent) return false; f = f.parent; } } catch (x) {}
+    return false;
+  }
+  function horsGarder(m) {
+    var compte = String(m.compte || ""), le = Number(m.le) || 0;
+    if (!compte || !le || !("caches" in window)) return;
+    if (lire("hors_compte") && lire("hors_compte") !== compte) horsEffacer();
+    ecrire("hors_compte", compte);
+    enfiler(async function () {
+      if (lire("hors_compte") !== compte) return;   // effacé entre-temps
+      if (m.liste) await garder("liste", String(m.liste));
+      await garder("memo", JSON.stringify(m.memo || {}));
+      if (lire("hors_compte") === compte) ecrire("hors_le", String(Math.min(le, Date.now())));
+    });
+  }
+  function horsPage(m) {
+    if (!("caches" in window) || !m.page) return;
+    enfiler(async function () { await garder("page", String(m.page)); ecrire("hors_page", String(m.version || "")); });
+  }
+  function pasDeReseau(perime) {
+    attente.hidden = true;
+    document.getElementById("srTexte").textContent = perime ? "Ce téléphone n'a pas eu de réseau depuis plus de 7 jours : les fiches ne sont plus gardées. Retrouve du réseau pour les revoir."
+      : "Les fiches ne sont pas encore gardées sur ce téléphone. Ouvre l'appli une première fois avec du réseau.";
+    document.getElementById("sansReseau").hidden = false;
+  }
+  function fermerCopie() {
+    clearInterval(sonde); sonde = null;
+    if (copie) { copie.remove(); copie = null; }
+    document.getElementById("sansReseau").hidden = true;
+  }
+  async function horsOuvrir() {
+    if (copie) return;
+    await file;
+    var perime = lire("hors_le") && horsPerime();
+    if (perime) await horsEffacer();
+    var page = "", liste = "", memo = {};
+    if (!perime && lire("hors_le")) try { page = await relire("page"); liste = await relire("liste"); memo = JSON.parse(await relire("memo") || "{}"); } catch (e) {}
+    if (appli || copie) return;   // l'appli est arrivée entre-temps
+    surveiller();
+    if (!page || !liste) { pasDeReseau(perime); return; }
+    memo.fiches = liste;
+    // mémoire de remplacement : le cadre n'a accès à aucune mémoire du téléphone
+    var debut = '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:"><script>(function(){var h=' +
+      JSON.stringify({ le: Number(lire("hors_le")), memo: memo }).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029") +
+      ';function boite(m){return{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}}}}' +
+      'Object.defineProperty(window,"localStorage",{value:boite(h.memo),configurable:true});Object.defineProperty(window,"sessionStorage",{value:boite({}),configurable:true});window.__hors={le:h.le};})()<\/script>';
+    document.getElementById("sansReseau").hidden = true;
+    copie = document.createElement("iframe");
+    copie.id = "copie"; copie.title = "Fiches clients hors réseau";
+    copie.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    copie.onload = function () { attente.hidden = true; };
+    copie.srcdoc = page.replace(/<link[^>]+fonts\.g[^>]*>/g, "").replace("<head>", function () { return debut; });
+    document.body.insertBefore(copie, attente);
+  }
+  async function reseauLa() {   // un vrai aller-retour : « connecté » ne suffit pas au fond d'un sous-sol
+    if (navigator.onLine === false) return false;
+    var arret = new AbortController(), t = setTimeout(function () { arret.abort(); }, 6000);
+    try { return (await fetch("manifest.json?ping=" + Date.now(), { cache: "no-store", signal: arret.signal })).ok; } catch (e) { return false; } finally { clearTimeout(t); }
+  }
+  // Copie ou message « Pas de réseau » à l'écran : dès que le réseau revient, l'appli se recharge derrière (un accès bloqué efface alors la copie)
+  function surveiller() { if (!sonde) sonde = setInterval(verifierReseau, 15000); }
+  var enVerif = false;
+  async function verifierReseau() {
+    if (!sonde || enVerif || document.hidden) return;
+    if (copie && horsPerime()) { copie.remove(); copie = null; horsEffacer(); pasDeReseau(true); return; }
+    enVerif = true; var la = await reseauLa(); enVerif = false;
+    if (!la || !sonde) return;
+    if (!copie) { fermerCopie(); if (!appli) charger(); return; }
+    clearInterval(sonde); sonde = null;
+    if (!appli) charger(true);
+    try { copie.contentWindow.postMessage({ fiches: "hors-revenu" }, "*"); } catch (e) {}   // rien de privé dans ce message
+  }
+  function horsQuitter() {
+    var prete = !!appli; fermerCopie();
+    if (!prete) charger();
+  }
+  window.addEventListener("online", verifierReseau);
+  document.addEventListener("visibilitychange", verifierReseau);
+  document.getElementById("srBouton").addEventListener("click", function () { fermerCopie(); ouvrir(); });
+  async function ouvrir() {
+    if (navigator.onLine === false) { horsOuvrir(); return; }
+    charger();
+    if (!(await reseauLa()) && !appli) horsOuvrir();
+  }
+
   /* ---------- Ouvrir directement un écran (notification touchée ou appui long sur l'icône) ---------- */
   var cible = new URLSearchParams(location.search).get("ouvrir") || "";
   if (cible) history.replaceState(null, "", "./");
@@ -103,20 +207,27 @@
 
   // Messages de l'appli. Seuls les cadres Google sont écoutés.
   window.addEventListener("message", function (e) {
+    if (copie && e.source === copie.contentWindow) { if (e.data && e.data.fiches === "hors-quitter") horsQuitter(); return; }
     if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data) return;
     var m = e.data.fiches;
     if (m === "pret") {   // l'appli est affichée
       clearTimeout(minuteur); attente.hidden = true;
       appli = { fenetre: e.source, origine: e.origin };
+      if (e.data.compte && lire("hors_compte") && lire("hors_compte") !== e.data.compte && deLAppli(e)) horsEffacer();
+      if (!copie) fermerCopie();
       dire(etatNotif()); ouvrirCible();
+      if (e.data.compte && "caches" in window) { dire({ fiches: "hors-etat", page: lire("hors_page") }); try { navigator.storage.persist(); } catch (x) {} }
     }
+    if (m === "hors-garder" && deLAppli(e)) horsGarder(e.data);
+    if (m === "hors-page" && deLAppli(e)) horsPage(e.data);
+    if (m === "hors-effacer") { horsEffacer(); if (copie) { fermerCopie(); } }
     if (m === "recharger") charger();   // nouvelle version en ligne
     if (m === "notif-activer") activer(!!e.data.silencieux);
     if (m === "notif-couper") ecrire("notif", "");
     if (m === "effacer" && e.data.groupe) effacer(String(e.data.groupe)).catch(function () {});
   });
 
-  charger();
+  ouvrir();
 </script>
 </body>
 </html>

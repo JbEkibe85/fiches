@@ -1,6 +1,26 @@
-// Fiches clients : réception des notifications (aucune donnée de l'appli n'est gardée ici)
-self.addEventListener("install", function () { self.skipWaiting(); });
+// Fiches clients : réception des notifications, et ouverture de l'enveloppe sans réseau
+var ENV = "enveloppe-1";   // seulement cette page et ses images. Les fiches sont dans « hors-fiches », géré par index.html : jamais servi ici
+self.addEventListener("install", function (e) {
+  self.skipWaiting();
+  e.waitUntil(caches.open(ENV).then(function (c) {
+    return c.addAll(["./", "manifest.json", "logo-192.png", "logo-512.png"].map(function (u) { return new Request(u, { cache: "reload" }); }));
+  }).catch(function () {}));
+});
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
+
+// Le réseau d'abord, pour avoir toujours la dernière version ; sans réponse en 4 s, la page gardée
+self.addEventListener("fetch", function (e) {
+  var u = new URL(e.request.url), page = e.request.mode === "navigate" && (u.href.split(/[?#]/)[0] === self.registration.scope || /\/index\.html$/.test(u.pathname));
+  if (e.request.method !== "GET" || u.origin !== location.origin || u.href.indexOf(self.registration.scope) !== 0 || u.searchParams.has("ping")) return;
+  if (!page && !/\.(png|json)$/.test(u.pathname)) return;
+  e.respondWith((async function () {
+    var c = await caches.open(ENV), cle = page ? "./" : e.request, garde = await c.match(cle, { ignoreSearch: true });
+    var reseau = fetch(e.request).then(function (r) { if (r.ok && r.type === "basic") c.put(cle, r.clone()); return r; });
+    if (!garde) return reseau;
+    reseau.catch(function () {});
+    return Promise.race([reseau.catch(function () { return garde; }), new Promise(function (ok) { setTimeout(function () { ok(garde); }, 4000); })]);
+  })());
+});
 
 self.addEventListener("push", function (e) {
   var d = {};
